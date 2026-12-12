@@ -1,0 +1,18 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "venvset"
+version = "0.1.0"
+description = "Set up a professional Python venv in one command."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+venvset = "venvset.__main__:main"
+
+[project.urls]
+repository = "https://github.com/inspinet/venvset"   
