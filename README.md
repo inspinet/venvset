@@ -49,11 +49,10 @@ Configures VS Code to:
 - Use 4-space indentation (no tabs)
 - Run Ruff on save (format + auto-fix)
 - Run mypy type checking in the background
-- Set `PYTHONPATH` to the workspace folder
 
-### Step 4: Write .envrc
-Creates a `.envrc` file containing `source .venv/bin/activate` for use with
-direnv — see Auto-activate below.
+### Step 4: Write `.envrc`
+Creates a `.envrc` file containing `source .venv/bin/activate` and `unset PS1`
+for use with [direnv](https://direnv.net/) — see [Auto-activate](#auto-activate-optional) below.   
 
 ### Step 5: Write/merge `.gitignore`
 Adds Python-specific ignores (`.venv/`, `__pycache__/`, `.env`, etc.).
@@ -80,14 +79,34 @@ Every step checks if the target already exists before writing.
 You can safely re-run the script after pulling new code or switching branches.
 
 
-# Auto-activate (optional, one-time)
+## Auto-activate (optional, one-time + per-project)
+
 venvset writes a `.envrc` file. To get auto-activate/deactivate when
 `cd`-ing into/out of the project:
 
-```Python
-# One-time (per WSL distro)
+### One-time setup (per WSL distro)
+
+```bash
+# 1. Install direnv
 sudo apt install direnv
+
+# 2. Add direnv hook to ~/.bashrc
 echo 'eval "$(direnv hook bash)"' >> ~/.bashrc
+
+# 3. Add venv prompt to ~/.bashrc (end of file)
+cat >> ~/.bashrc << 'EOF'
+
+# venvset: show venv name in prompt when direnv is active
+show_virtual_env() {
+    if [[ -n "$VIRTUAL_ENV" && -n "$DIRENV_DIR" ]]; then
+        echo "($(basename $VIRTUAL_ENV))"
+    fi
+}
+export -f show_virtual_env
+PS1='$(show_virtual_env) '$PS1
+EOF
+
+# 4. Apply
 source ~/.bashrc
 ```
 
@@ -95,6 +114,20 @@ After that:
 - `cd my-project/` → venv activates automatically
 - `cd ..` → venv deactivates automatically
 
+### Per-project (first time + after any .envrc change)
+
+```bash
+direnv allow
+```
+
+**Why?** Direnv blocks `.envrc` files by default as a security measure
+(prevents malicious repos from running code on `cd`). You must explicitly
+approve each `.envrc` you trust. The approval is tied to the file's content
+hash, so any edit requires re-approval.  
+
+After that:
+- `cd my-project/` → venv activates, prompt shows (.venv)
+- `cd ..` → venv deactivates, prompt reverts
 
 
 # Tool defaults  

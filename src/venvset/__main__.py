@@ -15,7 +15,6 @@ from pathlib import Path
 ROOT = Path.cwd()
 VENV = ROOT / ".venv"
 VENV_BIN = VENV / "bin" if sys.platform != "win32" else VENV / "Scripts"
-PIP = VENV_BIN / ("pip" if sys.platform != "win32" else "pip.exe")
 PYTHON = VENV_BIN / ("python" if sys.platform != "win32" else "python.exe")
 
 DEV_PACKAGES = [
@@ -163,7 +162,7 @@ source = ["src"]
 omit = ["tests/*", ".venv/*"]
 """
 
-ENVRc = "source .venv/bin/activate\n"
+ENVRc = "source .venv/bin/activate\nunset PS1\n"     
 
 def write_envrc() -> None:
     """Write .envrc for direnv auto-activate/deactivate."""
@@ -272,10 +271,24 @@ def main() -> None:
     print("   Manual activate:")
     print("       source .venv/bin/activate")
     print()
-    print("   Auto-activate (one-time setup, requires direnv):")
-    print('       sudo apt install direnv')
+    print("   Auto-activate (one-time setup):")
+    print()
+    print("       sudo apt install direnv")
     print('       echo \'eval "$(direnv hook bash)"\' >> ~/.bashrc')
-    print('       source ~/.bashrc')
+    print("       cat >> ~/.bashrc << 'EOF'")
+    print("       # venvset: show venv name in prompt when direnv is active")
+    print("       show_virtual_env() {")
+    print('           if [[ -n "$VIRTUAL_ENV" && -n "$DIRENV_DIR" ]]; then')
+    print('               echo "($(basename $VIRTUAL_ENV))"')
+    print("           fi")
+    print("       }")
+    print("       export -f show_virtual_env")
+    print("       PS1='$(show_virtual_env) '$PS1")
+    print("EOF")
+    print("       source ~/.bashrc")
+    print()
+    print("   Per-project (first time + after any .envrc change):")
+    print("       direnv allow")
     print()
     print("   Then open the folder in VS Code — settings apply automatically.")
     print()

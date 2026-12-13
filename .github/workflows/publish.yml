@@ -9,22 +9,38 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     permissions:
-      id-token: write  # required for trusted publishing (OIDC)
+      id-token: write  # required for OIDC / Trusted Publishing
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+
+      - name: Check tag is minor or major (not patch)
+        id: check
+        run: |
+          TAG="${{ github.ref_name }}"
+          PATCH="${TAG##*.}"
+          if [ "$PATCH" != "0" ]; then
+            echo "⏭️  Skipping patch release: $TAG"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "🚀 Publishing: $TAG"
+          fi
 
       - uses: actions/setup-python@v5
+        if: steps.check.outputs.skip != 'true'
         with:
           python-version: "3.12"
 
       - name: Install build
+        if: steps.check.outputs.skip != 'true'
         run: pip install build
 
       - name: Build
+        if: steps.check.outputs.skip != 'true'
         run: python -m build
 
       - name: Publish to PyPI
+        if: steps.check.outputs.skip != 'true'
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          password: ${{ secrets.PYPI_API_TOKEN }}
+          attestations: true   
