@@ -161,10 +161,9 @@ markers = [
 [tool.coverage.run]
 source = ["src"]
 omit = ["tests/*", ".venv/*"]
-
+"""
 
 ENVRc = "source .venv/bin/activate\n"
-"""
 
 def write_envrc() -> None:
     """Write .envrc for direnv auto-activate/deactivate."""
@@ -219,30 +218,30 @@ def main() -> None:
     check_venv_available()
 
     # 1. Create venv
+    print("🟢 [1/7] Creating virtual environment (.venv) ...")
     if VENV.exists():
         print("  .venv already exists, skipping creation.")
     else:
-        print("[1/7] Creating virtual environment (.venv) ...")
-        run([sys.executable, "-m", "venv", str(VENV)])
+        run([sys.executable, "-m", "venv", str(VENV)])   
 
     # 2. Upgrade pip + install dev tools
-    print("[2/7] Upgrading pip and installing dev tools ...")
+    print("🟢 [2/7] Upgrading pip and installing dev tools ...")
     run([str(PYTHON), "-m", "pip", "install", "--upgrade", "pip", "setuptools", "wheel"])
     run([str(PYTHON), "-m", "pip", "install", "--only-binary", ":all:", *DEV_PACKAGES])
 
     # 3. VS Code settings
-    print("[3/7] Writing .vscode/settings.json ...")
+    print("🟢 [3/7] Writing .vscode/settings.json ...")
     vscode_dir = ROOT / ".vscode"
     vscode_dir.mkdir(exist_ok=True)
     settings_path = vscode_dir / "settings.json"
     settings_path.write_text(json.dumps(VSCODE_SETTINGS, indent=2) + "\n")
 
     # 4. .envrc (for direnv)
-    print("[4/7] Writing .envrc ...")
+    print("🟢 [4/7] Writing .envrc ...")
     write_envrc()   
 
     # 4. .gitignore (append if exists)
-    print("[5/7] Writing .gitignore ...")
+    print("🟢 [5/7] Writing .gitignore ...")
     gitignore_path = ROOT / ".gitignore"
     if gitignore_path.exists():
         existing = gitignore_path.read_text()
@@ -257,7 +256,7 @@ def main() -> None:
         gitignore_path.write_text(GITIGNORE)
 
     # 5. pyproject.toml (only if missing)
-    print("[6/7] Writing pyproject.toml ...")
+    print("🟢 [6/7] Writing pyproject.toml ...")
     pyproject_path = ROOT / "pyproject.toml"
     if pyproject_path.exists():
         print("  pyproject.toml already exists, skipping.")
@@ -265,7 +264,7 @@ def main() -> None:
         pyproject_path.write_text(PYPROJECT.format(name=name))
 
     # 6. Package structure
-    print("[7/7] Creating package structure (src/, py.typed, smoke test) ...")
+    print("🟢 [7/7] Creating package structure (src/, py.typed, smoke test) ...")
     create_package_structure(name)
 
     print(f"\n✅ venvset complete: {name}")
