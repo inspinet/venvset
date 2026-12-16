@@ -235,3 +235,6 @@ __marimo__/
 .DS_Store
 Thumbs.db
 .env.local
+
+.idea/
+# Environment

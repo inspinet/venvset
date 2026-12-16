@@ -1,21 +1,21 @@
-"""
-venvset — Set up a professional Python venv in one command.
 
-Creates: .venv, .vscode/settings.json, .gitignore, pyproject.toml,
-         src/<name>/__init__.py, src/<name>/py.typed, tests/test_smoke.py
-Installs: ruff, black, mypy, pytest
+"""venvset — Set up a Python development environment safely.
+
+Creates missing project setup files, reuses valid existing files,
+and preserves user configuration.
 """
 
 import json
+import keyword
+import re
 import subprocess
 import sys
 from pathlib import Path
 
-# Operate on CWD (the user's project), NOT the installed package location
 ROOT = Path.cwd()
 VENV = ROOT / ".venv"
-VENV_BIN = VENV / "bin" if sys.platform != "win32" else VENV / "Scripts"
-PYTHON = VENV_BIN / ("python" if sys.platform != "win32" else "python.exe")
+VENV_BIN = VENV / ("Scripts" if sys.platform == "win32" else "bin")
+PYTHON = VENV_BIN / ("python.exe" if sys.platform == "win32" else "python")
 
 DEV_PACKAGES = [
     "ruff",
@@ -26,7 +26,7 @@ DEV_PACKAGES = [
 ]
 
 VSCODE_SETTINGS = {
-    "python.defaultInterpreterPath": str(VENV_BIN / "python"),
+    "python.defaultInterpreterPath": str(PYTHON),
     "editor.formatOnSave": True,
     "editor.rulers": [80],
     "editor.tabSize": 4,
@@ -38,9 +38,7 @@ VSCODE_SETTINGS = {
     },
     "ruff.lineLength": 80,
     "ruff.fixOnSave": True,
-    "mypy-type-checking.args": [
-        "--strict",
-    ],
+    "mypy-type-checking.args": ["--strict"],
 }
 
 GITIGNORE = """\
@@ -48,7 +46,6 @@ GITIGNORE = """\
 .venv/
 venv/
 env/
-
 # Python
 __pycache__/
 *.py[cod]
@@ -112,25 +109,7 @@ target-version = "py310"
 src = ["src"]
 
 [tool.ruff.lint]
-select = [
-    "E",
-    "W",
-    "F",
-    "I",
-    "N",
-    "UP",
-    "B",
-    "A",
-    "C4",
-    "SIM",
-    "TCH",
-    "RET",
-    "PL",
-    "RUF",
-]
-
-[tool.ruff.lint.isort]
-known-first-party = ["{name}"]
+select = ["E", "W", "F", "I", "N", "UP", "B", "A", "C4", "SIM", "TCH", "RET", "PL", "RUF"]
 
 [tool.black]
 line-length = 80
@@ -139,158 +118,388 @@ target-version = ["py310"]
 [tool.mypy]
 python_version = "3.10"
 strict = true
-warn_return_any = true
-warn_unused_ignores = true
-disallow_untyped_defs = true
-disallow_incomplete_defs = true
-check_untyped_defs = true
-no_implicit_optional = true
-warn_redundant_casts = true
-warn_unreachable = true
-line_length = 80
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
 addopts = "--strict-markers --tb=short -q"
-markers = [
-    "slow: marks tests as slow (deselect with '-m \\"not slow\\"')",
-]
 
 [tool.coverage.run]
 source = ["src"]
 omit = ["tests/*", ".venv/*"]
 """
 
-ENVRc = "source .venv/bin/activate\nunset PS1\n"     
-
-def write_envrc() -> None:
-    """Write .envrc for direnv auto-activate/deactivate."""
-    envrc = ROOT / ".envrc"
-    if not envrc.exists():
-        envrc.write_text(ENVRc)
-        print("  .envrc written (requires direnv for auto-activate).")
-    else:
-        print("  .envrc already exists, skipping.")   
+# This is intended for the WSL/Linux workflow documented by venvset.
+ENVRc = "source .venv/bin/activate\n"
 
 
-def run(cmd: list[str], **kw) -> None:
-    print(f"  $ {' '.join(cmd)}")
-    subprocess.run(cmd, check=True, cwd=ROOT, **kw)
+def install_dev_tools() -> str:
+    """Install development tools only when they are missing from .venv."""
+    missing = []
+
+    for package in DEV_PACKAGES:
+        result = subprocess.run(
+            [str(PYTHON), "-m", "pip", "show", package],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        if result.returncode != 0:
+            missing.append(package)
+
+    if not missing:
+        return "unchanged"
+
+    run([str(PYTHON), "-m", "pip", "install", *missing])
+    return "installed"
+
+
+def run(cmd: list[str], **kwargs) -> None:
+    """Run a command in the project directory."""
+    print(f"  $ {' '.join(map(str, cmd))}")
+    subprocess.run(cmd, check=True, cwd=ROOT, **kwargs)
+
+
+def project_package_name() -> str:
+    """Return a valid Python package name based on the project directory."""
+    name = re.sub(r"\W+", "_", ROOT.name.lower()).strip("_")
+
+    if not name:
+        name = "my_project"
+
+    if name[0].isdigit():
+        name = f"project_{name}"
+
+    if keyword.iskeyword(name):
+        name += "_"
+
+    return name
 
 
 def check_venv_available() -> None:
+    """Check that the current Python can create virtual environments."""
     try:
         import venv  # noqa: F401
     except ImportError:
         sys.exit(
-            "❌ python3-venv is not installed.\n"
-            "   Run:  sudo apt install -y python3-venv\n"
-            "   (or:  sudo dnf install python3-venv  on Fedora)"
+            "Python's venv module is unavailable.\n"
+            "On Ubuntu/WSL run:\n"
+            "  sudo apt install -y python3-venv"
         )
 
 
-def create_package_structure(name: str) -> None:
-    """Create src/<name>/__init__.py, py.typed, and a smoke test."""
-    src = ROOT / "src" / name
-    src.mkdir(parents=True, exist_ok=True)
-    (src / "__init__.py").touch(exist_ok=True)
-    (src / "py.typed").touch(exist_ok=True)
+def check_existing_venv() -> bool:
+    """Return True if the project's virtual environment is usable."""
+    if not VENV.exists():
+        return False
 
-    tests = ROOT / "tests"
-    tests.mkdir(exist_ok=True)
-    smoke = tests / "test_smoke.py"
-    if not smoke.exists():
-        smoke.write_text(
-            f"def test_import():\n"
-            f"    import {name}\n"
-            f"    assert {name} is not None\n"
+    if not PYTHON.is_file():
+        sys.exit(
+            f"An existing {VENV.name} directory was found, but its Python "
+            f"interpreter is missing:\n  {PYTHON}\n"
+            "Please inspect or rename that directory, then run venvset again."
         )
+
+    try:
+        subprocess.run(
+            [str(PYTHON), "-c", "import sys; print(sys.prefix)"],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        sys.exit(
+            "The existing .venv could not be used. "
+            "Please inspect it before removing or recreating it."
+        )
+
+    return True
+
+
+def merge_json_settings(path: Path, defaults: dict) -> str:
+    """Add default VS Code settings without replacing user settings."""
+    if path.exists():
+        try:
+            current = json.loads(path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            print(f"  WARNING: {path} is not valid JSON; left unchanged.")
+            return "preserved"
+
+        if not isinstance(current, dict):
+            print(f"  WARNING: {path} is not a JSON object; left unchanged.")
+            return "preserved"
+
+        merged = dict(current)
+        for key, value in defaults.items():
+            if key not in merged:
+                merged[key] = value
+            elif isinstance(value, dict) and isinstance(merged[key], dict):
+                nested = dict(merged[key])
+                for nested_key, nested_value in value.items():
+                    nested.setdefault(nested_key, nested_value)
+                merged[key] = nested
+
+        if merged == current:
+            return "unchanged"
+
+        path.write_text(
+            json.dumps(merged, indent=4) + "\n",
+            encoding="utf-8",
+        )
+        return "merged"
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(defaults, indent=4) + "\n",
+        encoding="utf-8",
+    )
+    return "created"
+
+
+def write_envrc() -> str:
+    """Create .envrc if missing; never overwrite an existing one."""
+    path = ROOT / ".envrc"
+
+    if path.exists():
+        return "preserved"
+
+    path.write_text(ENVRc, encoding="utf-8")
+    return "created"
+
+
+def merge_gitignore() -> str:
+    """Add missing venvset ignore entries without duplicating lines."""
+    path = ROOT / ".gitignore"
+    required = GITIGNORE.splitlines()
+
+    if path.exists():
+        existing_text = path.read_text(encoding="utf-8")
+        existing_lines = set(existing_text.splitlines())
+        missing = [line for line in required if line and line not in existing_lines]
+
+        if not missing:
+            return "unchanged"
+
+        separator = "" if not existing_text or existing_text.endswith("\n\n") else "\n"
+        path.write_text(
+            existing_text + separator + "\n".join(missing) + "\n",
+            encoding="utf-8",
+        )
+        return "updated"
+
+    path.write_text(GITIGNORE, encoding="utf-8")
+    return "created"
+
+
+def ensure_pyproject(name: str) -> str:
+    """Create a starter pyproject only when one does not already exist."""
+    path = ROOT / "pyproject.toml"
+
+    if path.exists():
+        return "preserved"
+
+    path.write_text(PYPROJECT.format(name=name), encoding="utf-8")
+    return "created"
+
+
+def find_or_create_package(name: str) -> tuple[str | None, str]:
+    """Reuse one existing src package, or create one if none exists."""
+    src_root = ROOT / "src"
+    src_root.mkdir(exist_ok=True)
+
+    packages = sorted(
+        child.name
+        for child in src_root.iterdir()
+        if child.is_dir()
+        and child.name.isidentifier()
+        and not child.name.startswith(".")
+        and (child / "__init__.py").exists()
+    )
+
+    if len(packages) == 1:
+        package_name = packages[0]
+        package = src_root / package_name
+        (package / "py.typed").touch(exist_ok=True)
+        return package_name, "reused"
+
+    if len(packages) > 1:
+        print(
+            "  Multiple Python packages already exist under src/; "
+            "no new package was created."
+        )
+        return None, "ambiguous"
+
+    package = src_root / name
+    package.mkdir(exist_ok=True)
+    (package / "__init__.py").touch(exist_ok=True)
+    (package / "py.typed").touch(exist_ok=True)
+    return name, "created"
+
+
+def ensure_tests_directory() -> str:
+    """Create the tests directory only when it does not already exist."""
+    tests_dir = ROOT / "tests"
+
+    if tests_dir.exists():
+        return "unchanged"
+
+    tests_dir.mkdir(parents=True)
+    return "created"
 
 
 def main() -> None:
-    # Sanitise project name for use in pyproject.toml / package dir
-    name = ROOT.name.replace("-", "_").replace(" ", "_").lower()
+    """Set up or prepare the current project."""
+    name = project_package_name()
 
-    print(f"Setting up project: {name}\n")
+    print("\n" + "=" * 60)
+    print(f"  venvset — Python project setup: {ROOT.name}")
+    print("=" * 60)
 
     check_venv_available()
 
-    # 1. Create venv
-    print("🟢 [1/7] Creating virtual environment (.venv) ...")
-    if VENV.exists():
-        print("  .venv already exists, skipping creation.")
+    # Step 1
+    print("\n🔹 [1/7] Virtual environment")
+    print("  Checking .venv...")
+
+    if check_existing_venv():
+        print("  ♻️  Reused — existing virtual environment is usable.")
     else:
-        run([sys.executable, "-m", "venv", str(VENV)])   
+        run([sys.executable, "-m", "venv", str(VENV)])
+        print("  ✅ Created — .venv is ready.")
 
-    # 2. Upgrade pip + install dev tools
-    print("🟢 [2/7] Upgrading pip and installing dev tools ...")
-    run([str(PYTHON), "-m", "pip", "install", "--upgrade", "pip", "setuptools", "wheel"])
-    run([str(PYTHON), "-m", "pip", "install", "--only-binary", ":all:", *DEV_PACKAGES])
+    # Step 2
+    print("\n🔹 [2/7] Development tools")
+    print("  Checking Ruff, Black, mypy, pytest and pytest-cov...")
 
-    # 3. VS Code settings
-    print("🟢 [3/7] Writing .vscode/settings.json ...")
-    vscode_dir = ROOT / ".vscode"
-    vscode_dir.mkdir(exist_ok=True)
-    settings_path = vscode_dir / "settings.json"
-    settings_path.write_text(json.dumps(VSCODE_SETTINGS, indent=2) + "\n")
+    tool_status = install_dev_tools()
 
-    # 4. .envrc (for direnv)
-    print("🟢 [4/7] Writing .envrc ...")
-    write_envrc()   
-
-    # 4. .gitignore (append if exists)
-    print("🟢 [5/7] Writing .gitignore ...")
-    gitignore_path = ROOT / ".gitignore"
-    if gitignore_path.exists():
-        existing = gitignore_path.read_text()
-        new_lines = [l for l in GITIGNORE.splitlines() if l not in existing]
-        if new_lines:
-            gitignore_path.write_text(
-                existing.rstrip() + "\n" + "\n".join(new_lines) + "\n"
-            )
-        else:
-            print("  .gitignore already up to date.")
+    if tool_status == "unchanged":
+        print("  ⏭️  No changes needed — all development tools are installed.")
     else:
-        gitignore_path.write_text(GITIGNORE)
+        print("  ✅ Installed — missing development tools are now available.")
 
-    # 5. pyproject.toml (only if missing)
-    print("🟢 [6/7] Writing pyproject.toml ...")
-    pyproject_path = ROOT / "pyproject.toml"
-    if pyproject_path.exists():
-        print("  pyproject.toml already exists, skipping.")
+    # Step 3
+    print("\n🔹 [3/7] VS Code settings")
+    settings_path = ROOT / ".vscode" / "settings.json"
+    print(f"  Checking {settings_path.relative_to(ROOT)}...")
+
+    settings_status = merge_json_settings(
+        settings_path,
+        VSCODE_SETTINGS,
+    )
+
+    if settings_status == "created":
+        print("  ✅ Created — .vscode/settings.json.")
+    elif settings_status == "merged":
+        print("  🔧 Updated — added missing default settings; existing settings preserved.")
+    elif settings_status == "preserved":
+        print("  ⚠️  Preserved — invalid settings file was left unchanged.")
     else:
-        pyproject_path.write_text(PYPROJECT.format(name=name))
+        print("  ⏭️  No changes needed — settings are already configured.")
 
-    # 6. Package structure
-    print("🟢 [7/7] Creating package structure (src/, py.typed, smoke test) ...")
-    create_package_structure(name)
+    # Step 4
+    print("\n🔹 [4/7] Direnv configuration")
+    print("  Checking .envrc...")
 
-    print(f"\n✅ venvset complete: {name}")
-    print()
-    print("   Manual activate:")
-    print("       source .venv/bin/activate")
-    print()
-    print("   Auto-activate (one-time setup):")
-    print()
-    print("       sudo apt install direnv")
-    print('       echo \'eval "$(direnv hook bash)"\' >> ~/.bashrc')
-    print("       cat >> ~/.bashrc << 'EOF'")
-    print("       # venvset: show venv name in prompt when direnv is active")
-    print("       show_virtual_env() {")
-    print('           if [[ -n "$VIRTUAL_ENV" && -n "$DIRENV_DIR" ]]; then')
-    print('               echo "($(basename $VIRTUAL_ENV))"')
-    print("           fi")
-    print("       }")
-    print("       export -f show_virtual_env")
-    print("       PS1='$(show_virtual_env) '$PS1")
-    print("EOF")
-    print("       source ~/.bashrc")
-    print()
-    print("   Per-project (first time + after any .envrc change):")
-    print("       direnv allow")
-    print()
-    print("   Then open the folder in VS Code — settings apply automatically.")
-    print()
-    print("   Repo:   https://github.com/inspinet/venvset")
-    print("   Support: https://buymeacoffee.com/inspinet")   
+    envrc_status = write_envrc()
+
+    if envrc_status == "created":
+        print("  ✅ Created — .envrc for virtual environment activation.")
+    else:
+        print("  🛡️  Preserved — existing .envrc was not modified.")
+
+    # Step 5
+    print("\n🔹 [5/7] Git configuration")
+    print("  Checking .gitignore...")
+
+    gitignore_status = merge_gitignore()
+
+    if gitignore_status == "created":
+        print("  ✅ Created — .gitignore with Python development entries.")
+    elif gitignore_status == "updated":
+        print("  🔧 Updated — added missing entries; existing rules preserved.")
+    else:
+        print("  ⏭️  No changes needed — required entries already exist.")
+
+    # Step 6
+    print("\n🔹 [6/7] Project configuration")
+    print("  Checking pyproject.toml...")
+
+    pyproject_status = ensure_pyproject(name)
+
+    if pyproject_status == "created":
+        print("  ✅ Created — starter pyproject.toml.")
+    else:
+        print("  🛡️  Preserved — existing pyproject.toml was not modified.")
+
+    # Step 7
+    print("\n🔹 [7/7] Python package structure")
+    print("  Checking src/ package...")
+
+    package_name, package_status = find_or_create_package(name)
+
+    if package_status == "created":
+        print(f"  ✅ Created — src/{package_name}/.")
+    elif package_status == "reused":
+        print(f"  ♻️  Reused — existing src/{package_name}/.")
+    else:
+        print("  ⚠️  Multiple packages found — no new package created.")
+
+    print("  Checking tests/ directory...")
+    tests_status = ensure_tests_directory()
+
+    if tests_status == "created":
+        print("  ✅ Created — tests/ directory.")
+    else:
+        print("  ⏭️  No changes needed — tests/ directory already exists.")
+
+    # Completion and activation instructions
+    print("\n" + "=" * 60)
+    print("  ✅ venvset setup complete!")
+    print("=" * 60)
+
+    print("\nHOW TO ACTIVATE YOUR ENVIRONMENT")
+
+    print("\nOption 1 — Manual activation:")
+    print("  source .venv/bin/activate")
+
+    print("\nOption 2 — Automatic activation with direnv:")
+    print("  One-time setup (WSL/Ubuntu):")
+
+    print("""
+  sudo apt install -y direnv
+
+  # Add the Bash hook only if it is not already present
+  grep -Fq 'eval "$(direnv hook bash)"' ~/.bashrc || \\
+    echo 'eval "$(direnv hook bash)"' >> ~/.bashrc
+
+  # Reload Bash configuration
+  source ~/.bashrc
+
+  # Per project: approve this project's .envrc
+  direnv allow
+""")
+
+    print("Only approve .envrc files from projects you trust.")
+    print(
+        "For a detailed setup guide, examples and troubleshooting, visit:"
+    )
+    print(
+        "  https://github.com/inspinet/venvset/blob/main/README.md"
+    )
+
+    # Project support
+    print("\n" + "=" * 60)
+    print("  SUPPORT THE PROJECT ☕")
+    print("=" * 60)
+    print("  GitHub:          https://github.com/inspinet/venvset")
+    print("  Buy me a coffee: https://buymeacoffee.com/inspinet")
+    print("\n  If venvset saves you time, please consider supporting")
+    print("  its continued development. Every coffee helps. Thank you!")
+    print("=" * 60)
+
+
+if __name__ == "__main__":
+    main()
