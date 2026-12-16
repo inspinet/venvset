@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "venvset"
-version = "0.5.2"
+version = "1.0.0"
 description = "Set up a professional Python venv in one command."
 readme = "README.md"
 license = "MIT"
